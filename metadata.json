@@ -1,0 +1,9 @@
+{
+  "name": "PixelMind Pro",
+  "description": "PixelMind formally known as Visionary Lens Pro\n\nMultimodal analysis platform for images, videos, and real-time voice conversations powered by Gemini.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": []
+}
