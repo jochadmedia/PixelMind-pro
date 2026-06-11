@@ -18,9 +18,9 @@ export default defineConfig(({ mode }) => {
       },
       plugins: [react()],
       define: {
-        'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-        'process.env.FREELLMAPI_KEY': JSON.stringify(env.FREELLMAPI_KEY)
+        'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY || ''),
+        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || ''),
+        'process.env.FREELLMAPI_KEY': JSON.stringify(env.FREELLMAPI_KEY || '')
       },
       resolve: {
         alias: {
