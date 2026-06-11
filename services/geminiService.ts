@@ -17,9 +17,6 @@ export class GeminiService {
     isIndieMode: boolean = false
   ): Promise<string> {
     try {
-      const apiKey = process.env.FREELLMAPI_KEY || "";
-      const mediaUrl = `data:${mimeType};base64,${base64Data}`;
-
       const indieConstraint = isIndieMode ? `
       🔥 CRITICAL BUDGET HACKER CONSTRAINT: The user is an INDIE FILMMAKER on a micro-budget. You MUST re-engineer this exact lighting setup using ONLY affordable prosumer gear (e.g., LED panels, practical bulbs, bounce boards, negative fill, windows/sunlight). DO NOT suggest 18K HMIs, expensive Arri SkyPanels, or massive grip trucks. Maintain the same cinematic look, contrast, and mood, but "hack" the gear. Be specific about the cheap gear in the 'equipment' field.` : "";
 
@@ -55,6 +52,33 @@ export class GeminiService {
           }
         }
       }`;
+
+      // If we have a valid Gemini API key, call the official Google GenAI SDK directly
+      const geminiKey = process.env.API_KEY || "";
+      if (geminiKey && geminiKey !== "dummy_key") {
+        try {
+          const response = await this.ai.models.generateContent({
+            model: model,
+            contents: [
+              cinematicPrompt,
+              {
+                inlineData: {
+                  mimeType: mimeType,
+                  data: base64Data
+                }
+              }
+            ]
+          });
+          return response.text || "No analysis generated.";
+        } catch (sdkError) {
+          console.error("Direct Gemini SDK Analysis Error, falling back...", sdkError);
+          // Fall through to FreeLLMAPI if the SDK call fails and we want to retry via proxy
+        }
+      }
+
+      // Fallback to local FreeLLM API proxy if no direct Gemini key or direct call fails
+      const apiKey = process.env.FREELLMAPI_KEY || "";
+      const mediaUrl = `data:${mimeType};base64,${base64Data}`;
 
       const response = await fetch("/api/v1/chat/completions", {
         method: "POST",
@@ -93,7 +117,7 @@ export class GeminiService {
       const data = await response.json();
       return data.choices?.[0]?.message?.content || "No analysis generated.";
     } catch (error) {
-      console.error("FreeLLMAPI Analysis Error:", error);
+      console.error("Analysis Error:", error);
       throw new Error(error instanceof Error ? error.message : "Failed to analyze media");
     }
   }
