@@ -63,7 +63,8 @@ import {
   VoiceCommandEntry, 
   HistoryTab,
   AnalysisPreset,
-  DetectedRegion
+  DetectedRegion,
+  CinematicBlueprintData
 } from './types';
 import { geminiService } from './services/geminiService';
 import ReactMarkdown from 'react-markdown';
@@ -113,6 +114,7 @@ const App: React.FC = () => {
   const [result, setResult] = useState<string | null>(null);
   const [insights, setInsights] = useState<TimestampedInsight[]>([]);
   const [regions, setRegions] = useState<DetectedRegion[]>([]);
+  const [blueprint, setBlueprint] = useState<CinematicBlueprintData | null>(null);
   const [showOverlay, setShowOverlay] = useState(true);
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
   const [suggestingPrompts, setSuggestingPrompts] = useState(false);
@@ -122,6 +124,7 @@ const App: React.FC = () => {
   const [history, setHistory] = useState<AnalysisResult[]>([]);
   const [voiceHistory, setVoiceHistory] = useState<VoiceCommandEntry[]>([]);
   const [historyTab, setHistoryTab] = useState<HistoryTab>('archive');
+  const [resultTab, setResultTab] = useState<'text' | 'production'>('text');
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'image' | 'video'>('all');
   const [error, setError] = useState<{ message: string; tips: string[] } | null>(null);
@@ -131,6 +134,8 @@ const App: React.FC = () => {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [isPresetsExpanded, setIsPresetsExpanded] = useState(true);
+  const [isIndieMode, setIsIndieMode] = useState(false);
+  const [viewfinderOpacity, setViewfinderOpacity] = useState(50);
   
   // Voice Commander
   const [isVoiceCommanderActive, setIsVoiceCommanderActive] = useState(false);
@@ -305,10 +310,31 @@ const App: React.FC = () => {
     setResult(null);
     setInsights([]);
     setRegions([]);
+    setBlueprint(null);
     setSelectedInsightIdxs(new Set());
     try {
-      const text = await geminiService.analyzeMedia(base64Data, fileMimeType, prompt);
-      setResult(text);
+      // Single Analysis via FreeLLM API
+      const text = await geminiService.analyzeMedia(base64Data, fileMimeType, prompt, 'gemini-2.5-flash', isIndieMode);
+      
+      // Attempt to extract the JSON blueprint segment
+      let parsedBlueprint: CinematicBlueprintData | null = null;
+      let cleanText = text;
+      try {
+        const jsonMatch = text.match(/```json\n([\s\S]*?)\n```/);
+        if (jsonMatch) {
+          const data = JSON.parse(jsonMatch[1]);
+          if (data.lights && data.camera && data.aiParameters) {
+            parsedBlueprint = data;
+            setBlueprint(data);
+            // Optionally clean raw JSON from chatbot output text to keep rendering clean
+            cleanText = text.replace(/```json\n([\s\S]*?)\n```/, "").trim();
+          }
+        }
+      } catch (e) {
+        console.error("Failed to parse blueprint JSON:", e);
+      }
+
+      setResult(cleanText);
       
       let parsedInsights: TimestampedInsight[] = [];
       let parsedRegions: DetectedRegion[] = [];
@@ -332,13 +358,14 @@ const App: React.FC = () => {
 
       setState(AnalysisState.SUCCESS);
       setHistory(prev => [{
-        text,
+        text: cleanText,
         timestamp: Date.now(),
         mediaUrl: selectedFile!,
         prompt,
         type: activeTab === 'image' ? 'image' : 'video',
         insights: parsedInsights,
-        regions: parsedRegions
+        regions: parsedRegions,
+        blueprint: parsedBlueprint || undefined
       }, ...prev.slice(0, 49)]);
     } catch (err: any) {
       setError({ 
@@ -541,12 +568,12 @@ const App: React.FC = () => {
       )}
 
       {/* Header */}
-      <nav className="h-16 px-6 border-b border-white/5 flex items-center justify-between shrink-0 relative z-50 bg-[#050810]/80 backdrop-blur-md">
+      <nav className="h-auto min-h-16 py-4 md:py-0 px-4 md:px-6 border-b border-white/5 flex flex-wrap md:flex-nowrap items-center justify-between gap-4 shrink-0 relative z-50 bg-[#050810]/80 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 bg-blue-600 rounded flex items-center justify-center shadow-[0_0_15px_rgba(37,99,235,0.4)]">
             <Brain className="w-5 h-5 text-white" />
           </div>
-          <span className="text-xs font-black tracking-[0.3em] uppercase opacity-60">Neural Station</span>
+          <span className="hidden sm:inline-block text-xs font-black tracking-[0.3em] uppercase opacity-60">Neural Station</span>
         </div>
 
         <div className="flex bg-slate-900/80 p-1 rounded-lg border border-white/5">
@@ -580,9 +607,9 @@ const App: React.FC = () => {
         </div>
       </nav>
 
-      <main className="flex-1 flex overflow-hidden">
+      <main className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
         {/* Left Panel */}
-        <div className="w-[450px] border-r border-white/5 flex flex-col overflow-hidden bg-[#060a14]">
+        <div className="w-full md:w-[450px] shrink-0 border-b md:border-b-0 md:border-r border-white/5 flex flex-col md:overflow-hidden bg-[#060a14]">
           <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-8">
             <section className="space-y-4">
               <div className="flex items-center justify-between">
@@ -641,6 +668,19 @@ const App: React.FC = () => {
               </div>
             </section>
 
+            <section className="pt-2">
+              <button
+                onClick={() => setIsIndieMode(!isIndieMode)}
+                className={`w-full p-4 rounded-xl border transition-all flex flex-col items-center justify-center gap-2 relative overflow-hidden group ${isIndieMode ? 'bg-orange-500/10 border-orange-500/50 shadow-[0_0_20px_rgba(249,115,22,0.2)]' : 'bg-slate-900 border-white/5 hover:border-orange-500/30'}`}
+              >
+                <div className="flex items-center gap-2">
+                  <Zap className={`w-5 h-5 ${isIndieMode ? 'text-orange-500 animate-pulse' : 'text-slate-600 group-hover:text-orange-400'}`} />
+                  <span className={`text-[11px] font-black tracking-widest uppercase ${isIndieMode ? 'text-orange-400' : 'text-slate-500 group-hover:text-orange-300'}`}>Hack The Budget: Indie Mode</span>
+                </div>
+                {isIndieMode && <span className="text-[8px] font-bold text-orange-500/70 tracking-wider">Constraint Engine Active: Prosumer Gear Only</span>}
+              </button>
+            </section>
+
             {activeTab === 'image' && (
               <section className="space-y-4">
                 <button 
@@ -655,7 +695,7 @@ const App: React.FC = () => {
                 </button>
                 
                 {isPresetsExpanded && (
-                  <div className="grid grid-cols-2 gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
                     {ANALYSIS_PRESETS.map((preset) => {
                       const Icon = IconMap[preset.icon];
                       return (
@@ -680,7 +720,7 @@ const App: React.FC = () => {
 
             <section className="space-y-4">
               <h3 className="text-[10px] font-black tracking-[0.2em] text-blue-500 uppercase">Extraction Modules</h3>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {(activeTab === 'image' ? IMAGE_ACTIONS : VIDEO_ACTIONS).map((action) => {
                   const Icon = IconMap[action.icon];
                   return (
@@ -754,7 +794,7 @@ const App: React.FC = () => {
                   </div>
                   <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2">
                     {filteredHistory.map((item, idx) => (
-                      <button key={idx} onClick={() => { setActiveTab(item.type); setSelectedFile(item.mediaUrl); setResult(item.text); setInsights(item.insights || []); setRegions(item.regions || []); }} className={`relative shrink-0 w-28 h-24 rounded-lg overflow-hidden border transition-all hover:scale-105 group ${selectedFile === item.mediaUrl ? 'border-blue-500' : 'border-white/5 grayscale'}`}>
+                      <button key={idx} onClick={() => { setActiveTab(item.type); setSelectedFile(item.mediaUrl); setResult(item.text); setInsights(item.insights || []); setRegions(item.regions || []); setBlueprint(item.blueprint || null); }} className={`relative shrink-0 w-28 h-24 rounded-lg overflow-hidden border transition-all hover:scale-105 group ${selectedFile === item.mediaUrl ? 'border-blue-500' : 'border-white/5 grayscale'}`}>
                         {item.type === 'image' ? <img src={item.mediaUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full bg-slate-900 flex items-center justify-center"><VideoIcon className="w-8 h-8 text-blue-500/50" /></div>}
                       </button>
                     ))}
@@ -784,7 +824,7 @@ const App: React.FC = () => {
         </div>
 
         {/* Right Panel: Output */}
-        <div className="flex-1 flex flex-col bg-[#080C18] relative">
+        <div className="flex-1 flex flex-col bg-[#080C18] relative min-h-[100vh] md:min-h-0 border-t md:border-t-0 border-white/5">
           {activeTab === 'live' ? (
             <div className="flex-1 flex flex-col p-8 overflow-hidden relative">
               <div className="flex items-center justify-between mb-8">
@@ -801,9 +841,29 @@ const App: React.FC = () => {
                 </div>
               </div>
 
+              <div className="mb-4">
+                <div className="flex justify-between text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+                  <span>AR Match Opacity</span>
+                  <span>{viewfinderOpacity}%</span>
+                </div>
+                <input 
+                  type="range" 
+                  min="0" max="100" 
+                  value={viewfinderOpacity} 
+                  onChange={(e) => setViewfinderOpacity(Number(e.target.value))}
+                  className="w-full accent-blue-500 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                />
+              </div>
               <div className="flex-1 flex gap-6 overflow-hidden">
                 <div className="flex-1 bg-black rounded-2xl border border-white/10 flex items-center justify-center relative overflow-hidden group">
                   <video ref={liveVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
+                  {selectedFile && (
+                    <img 
+                      src={selectedFile} 
+                      className="absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-75"
+                      style={{ opacity: viewfinderOpacity / 100 }}
+                    />
+                  )}
                   <canvas ref={liveCanvasRef} className="hidden" width="320" height="240" />
                   {!isLiveActive && <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center space-y-4">
                     <Monitor className="w-12 h-12 text-slate-800" />
@@ -830,8 +890,31 @@ const App: React.FC = () => {
           ) : (
             <>
               <div className="flex-1 flex flex-col p-8 overflow-hidden relative">
-                <div className="flex items-center justify-between mb-8">
-                  <div className="flex items-center gap-3"><Sparkles className="w-5 h-5 text-blue-500" /><h2 className="text-sm font-black tracking-[0.2em] uppercase">Neural Extraction Result</h2></div>
+                <div className="flex items-center justify-between mb-6">
+                  <div className="flex items-center gap-6">
+                    <div className="flex items-center gap-3">
+                      <Sparkles className="w-5 h-5 text-blue-500" />
+                      <h2 className="text-sm font-black tracking-[0.2em] uppercase">Neural Extraction Result</h2>
+                    </div>
+
+                    {result && blueprint && (
+                      <div className="flex bg-slate-900 p-0.5 rounded-lg border border-white/5">
+                        <button 
+                          onClick={() => setResultTab('text')}
+                          className={`px-3 py-1 rounded text-[8px] font-black tracking-widest uppercase transition-all ${resultTab === 'text' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
+                        >
+                          Narrative Analysis
+                        </button>
+                        <button 
+                          onClick={() => setResultTab('production')}
+                          className={`px-3 py-1 rounded text-[8px] font-black tracking-widest uppercase transition-all ${resultTab === 'production' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
+                        >
+                          Cinematic Blueprint
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   {result && (
                     <div className="flex items-center gap-4">
                       {selectedInsightIdxs.size > 0 && (
@@ -843,25 +926,166 @@ const App: React.FC = () => {
                   )}
                 </div>
 
-                <div className="flex-1 overflow-y-auto custom-scrollbar prose prose-invert prose-blue max-w-none">
+                <div className="flex-1 overflow-y-auto custom-scrollbar">
                   {state === AnalysisState.ANALYZING ? (
                     <div className="h-full flex flex-col items-center justify-center space-y-4 py-20">
                       <Loader2 className="w-12 h-12 text-blue-500 animate-spin" />
                       <p className="text-xs font-black tracking-widest uppercase opacity-40">Calculating Probabilities...</p>
                     </div>
                   ) : result ? (
-                    <div className="animate-in fade-in slide-in-from-bottom-4 duration-700">
-                      {hoveredRegion && (
-                        <div className="mb-4 p-3 bg-blue-600/10 border border-blue-500/30 rounded-xl animate-in zoom-in-95">
-                          <div className="flex items-center gap-2">
-                            <Info className="w-3.5 h-3.5 text-blue-400" />
-                            <span className="text-[10px] font-black text-blue-300 uppercase">Region Analysis: {regions.find(r => r.id === hoveredRegion)?.label}</span>
+                    resultTab === 'production' && blueprint ? (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                        {/* Interactive Studio Diagram */}
+                        <div className="bg-slate-950/40 border border-white/5 rounded-2xl p-6 flex flex-col items-center space-y-4">
+                          <h3 className="text-[10px] font-black tracking-[0.2em] text-blue-400 uppercase self-start">Interactive Set Schematic</h3>
+                          
+                          <div className="w-full max-w-[320px] aspect-square bg-slate-950/80 rounded-xl border border-white/5 relative overflow-hidden flex items-center justify-center shadow-inner">
+                            <svg className="w-full h-full" viewBox="0 0 300 300">
+                              {/* Grid lines */}
+                              <defs>
+                                <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+                                  <path d="M 30 0 L 0 0 0 30" fill="none" stroke="rgba(255,255,255,0.02)" strokeWidth="1" />
+                                </pattern>
+                              </defs>
+                              <rect width="300" height="300" fill="url(#grid)" />
+
+                              {/* Outer ring */}
+                              <circle cx="150" cy="130" r="100" fill="none" stroke="rgba(255,255,255,0.05)" strokeDasharray="4,4" />
+
+                              {/* Subject (Actor/Hero) */}
+                              <g transform="translate(150, 130)">
+                                <circle cx="0" cy="0" r="16" fill="rgba(37, 99, 235, 0.2)" stroke="#2563eb" strokeWidth="2" />
+                                <text x="0" y="4" textAnchor="middle" fill="#fff" fontSize="10" fontWeight="bold">ACTOR</text>
+                              </g>
+
+                              {/* Camera Setup */}
+                              <g transform="translate(150, 245)">
+                                {/* FOV Cone */}
+                                <polygon points="-40,-115 40,-115 0,0" fill="rgba(59, 130, 246, 0.08)" />
+                                {/* Camera body */}
+                                <rect x="-10" y="-5" width="20" height="15" rx="2" fill="#1e293b" stroke="rgba(255,255,255,0.2)" strokeWidth="1" />
+                                <rect x="-6" y="-9" width="12" height="4" fill="#334155" />
+                                <circle cx="0" cy="2" r="3" fill="#2563eb" />
+                                <text x="0" y="22" textAnchor="middle" fill="#94a3b8" fontSize="7" fontWeight="black" letterSpacing="1">
+                                  {blueprint.camera.focalLength} ({blueprint.camera.lensType})
+                                </text>
+                              </g>
+
+                              {/* Light Sources */}
+                              {blueprint.lights.map((light, i) => {
+                                // Polar coordinates around subject (150, 130)
+                                const angleRad = ((light.angle - 90) * Math.PI) / 180;
+                                const radius = 85; // fixed radius on circle
+                                const x = 150 + Math.cos(angleRad) * radius;
+                                const y = 130 + Math.sin(angleRad) * radius;
+
+                                // Light color temp mapping
+                                let lightColor = '#f59e0b'; // warm 3200K
+                                if (light.colorTemp >= 5000) lightColor = '#38bdf8'; // daylight 5600K
+                                if (light.colorTemp === 4000) lightColor = '#e2e8f0'; // neutral white
+
+                                return (
+                                  <g key={i}>
+                                    {/* Light beam vector to actor */}
+                                    <line x1={x} y1={y} x2="150" y2="130" stroke={lightColor} strokeWidth="1.5" strokeDasharray="3,3" opacity="0.4" />
+                                    
+                                    {/* Light source icon */}
+                                    <circle cx={x} cy={y} r="12" fill="rgba(15, 23, 42, 0.9)" stroke={lightColor} strokeWidth="2" />
+                                    <circle cx={x} cy={y} r="4" fill={lightColor} className="animate-pulse" />
+                                    
+                                    {/* Light tag */}
+                                    <text x={x} y={y > 130 ? y + 20 : y - 16} textAnchor="middle" fill="#f8fafc" fontSize="6" fontWeight="bold" className="uppercase">
+                                      {light.type} ({light.intensity}%)
+                                    </text>
+                                    {light.equipment && (
+                                      <text x={x} y={y > 130 ? y + 28 : y - 8} textAnchor="middle" fill="#94a3b8" fontSize="4.5" fontWeight="normal">
+                                        {light.equipment}
+                                      </text>
+                                    )}
+                                  </g>
+                                );
+                              })}
+                            </svg>
                           </div>
-                          <p className="text-[9px] text-slate-400 mt-1">{regions.find(r => r.id === hoveredRegion)?.description}</p>
+
+                          <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="p-3 bg-slate-950 rounded-xl border border-white/5">
+                              <span className="text-[7px] text-slate-500 uppercase font-black block tracking-wider">Camera Angle</span>
+                              <span className="text-[10px] text-slate-300 font-bold uppercase">{blueprint.camera.angle}</span>
+                            </div>
+                            <div className="p-3 bg-slate-950 rounded-xl border border-white/5">
+                              <span className="text-[7px] text-slate-500 uppercase font-black block tracking-wider">Shot Size</span>
+                              <span className="text-[10px] text-slate-300 font-bold uppercase">{blueprint.camera.shotSize}</span>
+                            </div>
+                          </div>
                         </div>
-                      )}
-                      <ReactMarkdown>{result}</ReactMarkdown>
-                    </div>
+
+                        {/* AI Production Prompt Card */}
+                        <div className="space-y-6">
+                          <div className="bg-slate-950/40 border border-white/5 rounded-2xl p-6 space-y-4">
+                            <h3 className="text-[10px] font-black tracking-[0.2em] text-blue-400 uppercase">AI Prompt Studio</h3>
+                            
+                            <div className="space-y-2">
+                              <label className="text-[8px] font-bold text-slate-500 uppercase tracking-widest block">Midjourney Style Match</label>
+                              <div className="flex gap-2">
+                                <textarea 
+                                  readOnly
+                                  value={`${blueprint.aiParameters.midjourneyPrompt} --sref ${blueprint.aiParameters.styleReferenceUrl || 'reference_image_url'} --sw 100`}
+                                  className="flex-1 bg-slate-950 border border-white/5 rounded-lg p-2.5 text-[9px] font-mono text-slate-300 h-16 resize-none outline-none"
+                                />
+                                <button 
+                                  onClick={() => navigator.clipboard.writeText(`${blueprint.aiParameters.midjourneyPrompt} --sref ${blueprint.aiParameters.styleReferenceUrl || 'reference_image_url'} --sw 100`)}
+                                  className="px-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[9px] font-black tracking-widest uppercase transition-all shrink-0"
+                                >
+                                  Copy
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <label className="text-[8px] font-bold text-slate-500 uppercase tracking-widest block">Luma/Runway Camera Motion Profile</label>
+                              <div className="grid grid-cols-4 gap-2">
+                                {Object.entries(blueprint.aiParameters.runwayMotion).map(([dir, val]) => (
+                                  <div key={dir} className="p-2 bg-slate-950 rounded-lg border border-white/5 flex flex-col items-center">
+                                    <span className="text-[7px] text-slate-500 uppercase font-black">{dir}</span>
+                                    <span className="text-[10px] font-mono text-blue-400 font-bold">{val > 0 ? `+${val}` : val}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="p-4 rounded-xl border border-blue-500/10 bg-blue-500/5 flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <Monitor className="w-5 h-5 text-blue-400" />
+                              <div>
+                                <h4 className="text-[10px] font-black text-white uppercase tracking-wider">Ready for Production</h4>
+                                <p className="text-[7px] text-slate-400 uppercase leading-none mt-0.5">Exporter setup coordinates for your cinematography crew</p>
+                              </div>
+                            </div>
+                            <button 
+                              onClick={() => window.print()}
+                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-[8px] font-black tracking-widest uppercase transition-all"
+                            >
+                              Print Grip Plot
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="prose prose-invert prose-blue max-w-none animate-in fade-in duration-300">
+                        {hoveredRegion && (
+                          <div className="mb-4 p-3 bg-blue-600/10 border border-blue-500/30 rounded-xl animate-in zoom-in-95">
+                            <div className="flex items-center gap-2">
+                              <Info className="w-3.5 h-3.5 text-blue-400" />
+                              <span className="text-[10px] font-black text-blue-300 uppercase">Region Analysis: {regions.find(r => r.id === hoveredRegion)?.label}</span>
+                            </div>
+                            <p className="text-[9px] text-slate-400 mt-1">{regions.find(r => r.id === hoveredRegion)?.description}</p>
+                          </div>
+                        )}
+                        <ReactMarkdown>{result}</ReactMarkdown>
+                      </div>
+                    )
                   ) : state === AnalysisState.ERROR && error ? (
                     <div className="h-full flex flex-col items-center justify-center space-y-4 py-20 text-center animate-in fade-in">
                       <AlertCircle className="w-12 h-12 text-rose-500" />
@@ -950,7 +1174,7 @@ const App: React.FC = () => {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-[8px] font-bold text-slate-500 uppercase">Mode</label>
                     <button onClick={() => setWatermark({...watermark, enabled: !watermark.enabled})} className={`w-full py-2 rounded-lg border text-[10px] font-black transition-all ${watermark.enabled ? 'bg-blue-600 text-white border-blue-400' : 'bg-slate-900 border-white/5 text-slate-500'}`}>{watermark.enabled ? 'ENABLED' : 'DISABLED'}</button>

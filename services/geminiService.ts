@@ -13,15 +13,48 @@ export class GeminiService {
     base64Data: string, 
     mimeType: string, 
     prompt: string,
-    model: string = 'gemini-2.5-flash' // Default fallback model
+    model: string = 'gemini-2.5-flash', // Default fallback model
+    isIndieMode: boolean = false
   ): Promise<string> {
     try {
       const apiKey = process.env.FREELLMAPI_KEY || "";
-      const isVideo = mimeType.startsWith('video/');
-
-      // OpenAI compatibility: images go as image_url, videos depend on API capability.
-      // We send it as a base64 Data URL.
       const mediaUrl = `data:${mimeType};base64,${base64Data}`;
+
+      const indieConstraint = isIndieMode ? `
+      🔥 CRITICAL BUDGET HACKER CONSTRAINT: The user is an INDIE FILMMAKER on a micro-budget. You MUST re-engineer this exact lighting setup using ONLY affordable prosumer gear (e.g., LED panels, practical bulbs, bounce boards, negative fill, windows/sunlight). DO NOT suggest 18K HMIs, expensive Arri SkyPanels, or massive grip trucks. Maintain the same cinematic look, contrast, and mood, but "hack" the gear. Be specific about the cheap gear in the 'equipment' field.` : "";
+
+      // Append cinematic instructions to prompt to extract lighting blueprints
+      const cinematicPrompt = `${prompt}
+      ${indieConstraint}
+      Additionally, you MUST reverse-engineer the technical setup and output a JSON block at the very end of your response inside a \`\`\`json ... \`\`\` block with this EXACT structure (do not skip fields):
+      {
+        "lights": [
+          {
+            "type": "key" | "fill" | "rim" | "ambient",
+            "angle": 0-360,
+            "distance": 1-10,
+            "intensity": 0-100,
+            "colorTemp": 3200 (warm) or 5600 (daylight) or similar,
+            "equipment": "Aputure 300d / Window Sunlight / Bedsheet Bounce (example)"
+          }
+        ],
+        "camera": {
+          "angle": "low" | "eye-level" | "high" | "overhead" | "dutch",
+          "focalLength": "35mm" (or similar),
+          "lensType": "anamorphic" | "spherical" | "prime" | "zoom",
+          "shotSize": "ecu" | "cu" | "mcu" | "ms" | "mws" | "ws" | "els"
+        },
+        "aiParameters": {
+          "midjourneyPrompt": "Midjourney v6 prompt...",
+          "styleSeed": "10-digit number",
+          "runwayMotion": {
+            "pan": -10 to 10,
+            "tilt": -10 to 10,
+            "zoom": -10 to 10,
+            "roll": -10 to 10
+          }
+        }
+      }`;
 
       const response = await fetch("/api/v1/chat/completions", {
         method: "POST",
@@ -37,7 +70,7 @@ export class GeminiService {
               content: [
                 {
                   type: "text",
-                  text: prompt
+                  text: cinematicPrompt
                 },
                 {
                   type: "image_url",
